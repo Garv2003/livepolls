@@ -25,7 +25,15 @@ const ClientPage = ({ topicName, initialData }: ClientPageProps) => {
   const [input, setInput] = useState("");
 
   useEffect(() => {
-    socket.emit("join-room", `room:${topicName}`);
+    // Rejoin on every connect: the server forgets our room when the connection drops.
+    const joinRoom = () => socket.emit("join-room", `room:${topicName}`);
+
+    if (socket.connected) joinRoom();
+    socket.on("connect", joinRoom);
+
+    return () => {
+      socket.off("connect", joinRoom);
+    };
   }, [topicName]);
 
   useEffect(() => {

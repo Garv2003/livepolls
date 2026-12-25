@@ -8,8 +8,13 @@ import "dotenv/config"
 const app = express()
 app.use(cors())
 
-const redis = new Redis(process.env.REDIS_CONNECTION_STRING)
-const subRedis = new Redis(process.env.REDIS_CONNECTION_STRING)
+// Rooms are named after the Redis channel the client's server actions publish to.
+const ROOM_PREFIX = "room:"
+
+// maxRetriesPerRequest: null keeps subscriptions queued while Redis is down.
+const subRedis = new Redis(process.env.REDIS_CONNECTION_STRING || "redis://localhost:6379", {
+    maxRetriesPerRequest: null,
+})
 
 const server = http.createServer(app)
 const clientOrigins = (process.env.CLIENT_ORIGIN || "http://localhost:3000")
@@ -32,56 +37,25 @@ subRedis.on("error", (err) => {
     console.error("Redis subscription error", err)
 })
 
-io.on("connection", async (socket) => {
-    const { id } = socket
+// A Redis subscription belongs to one server's connection, so each server decides
+// for itself from its own rooms. Never share this state between servers in Redis:
+// a second server would skip subscribing, and a crash would leave stale entries.
+const { adapter } = io.of("/")
 
-    socket.on("join-room", async (room: string) => {
-        console.log("User joined room:", room)
-
-        const subscribedRooms = await redis.smembers("subscribed-rooms")
-        await socket.join(room)
-        await redis.sadd(`rooms:${id}`, room)
-        await redis.hincrby("room-connections", room, 1)
-
-        if (!subscribedRooms.includes(room)) {
-            subRedis.subscribe(room, async (err) => {
-                if (err) {
-                    console.error("Failed to subscribe:", err)
-                } else {
-                    await redis.sadd("subscribed-rooms", room)
-
-                    console.log("Subscribed to room:", room)
-                }
-            })
-        }
+adapter.on("delete-room", (room: string) => {
+    if (!room.startsWith(ROOM_PREFIX)) return
+    subRedis.unsubscribe(room).catch((err) => {
+        console.error("Failed to unsubscribe:", room, err)
     })
+})
 
-    socket.on("disconnect", async () => {
-        const { id } = socket
-
-        const joinedRooms = await redis.smembers(`rooms:${id}`)
-        await redis.del(`rooms:${id}`)
-
-        joinedRooms.forEach(async (room) => {
-            const remainingConnections = await redis.hincrby(
-                `room-connections`,
-                room,
-                -1
-            )
-
-            if (remainingConnections <= 0) {
-                await redis.hdel(`room-connections`, room)
-
-                subRedis.unsubscribe(room, async (err) => {
-                    if (err) {
-                        console.error("Failed to unsubscribe", err)
-                    } else {
-                        await redis.srem("subscribed-rooms", room)
-
-                        console.log("Unsubscribed from room:", room)
-                    }
-                })
-            }
+io.on("connection", (socket) => {
+    socket.on("join-room", (room: unknown) => {
+        if (typeof room !== "string" || !room.startsWith(ROOM_PREFIX)) return
+        socket.join(room)
+        // Repeating a subscribe is harmless, and lets the next join retry a failed one.
+        subRedis.subscribe(room).catch((err) => {
+            console.error("Failed to subscribe:", room, err)
         })
     })
 })

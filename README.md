@@ -9,7 +9,8 @@ every connected client.
 - **Create a topic room** and share it; participants join instantly.
 - **Live word cloud** — submitted comments aggregate by word frequency and animate live (`@visx/wordcloud`).
 - **Real-time fan-out** — updates pushed to all clients in a room over WebSockets.
-- **Per-room connection counts** with join/disconnect cleanup.
+- **Works across several servers** — each server subscribes to the rooms its own clients are in, and
+  unsubscribes when the last one leaves.
 
 ## Architecture
 
@@ -22,7 +23,7 @@ Next.js client ──socket.io──▶ Node/Express + socket.io server ──�
 - **Client:** Next.js 14 (React 18), TanStack Query, `socket.io-client`, `@visx/wordcloud`,
   Radix/shadcn, Upstash Redis. Server actions validate + store topics/comments and aggregate word frequencies.
 - **Server (separate):** Express + `socket.io` + `ioredis` using **Redis pub/sub** to broadcast room
-  updates across clients (and, in principle, across horizontally-scaled server instances).
+  updates to every client, whichever server instance it is connected to.
 
 ## Getting started
 
@@ -36,6 +37,15 @@ cd client && npm install && npm run dev       # Next.js app
 
 Set the env vars for both sides — see `.env.example`.
 
+## Tests
+
+The server tests start real server processes, so they need a Redis:
+
+```bash
+cd server && npm install
+REDIS_CONNECTION_STRING=redis://localhost:6379 npm test
+```
+
 ## Deploy
 
 **Local / any Docker host** — `cp .env.example .env`, fill in the Upstash creds, then
@@ -48,8 +58,8 @@ Set in the dashboard: `NEXT_PUBLIC_SOCKET_URL` (→ deployed server URL), `CLIEN
 client URL), and `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` (a free Upstash instance the
 client's server actions use for storage).
 
-CI is provided at [`deploy/ci.yml.example`](deploy/ci.yml.example) — copy it to
-`.github/workflows/ci.yml` via the GitHub UI to enable it.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) type-checks and tests the server against a
+real Redis, builds the client, and builds both Docker images.
 
 > Socket URL and CORS origin are now env-driven (were hardcoded to localhost).
 
@@ -64,4 +74,4 @@ livepolls/
 ## Roadmap
 
 - Auth + presenter mode; more visualization types (bars, live polls) and moderation.
-- Prove horizontal scale (multiple server instances over the shared Redis pub/sub) with a load test.
+- Load-test several server instances over the shared Redis pub/sub.
